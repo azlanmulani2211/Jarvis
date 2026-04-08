@@ -1,0 +1,845 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover"/>
+<meta name="theme-color" content="#020c14"/>
+<meta name="mobile-web-app-capable" content="yes"/>
+<meta name="apple-mobile-web-app-capable" content="yes"/>
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"/>
+<meta name="apple-mobile-web-app-title" content="JARVIS"/>
+<title>J.A.R.V.I.S.</title>
+
+<!-- PWA Manifest inline -->
+<script>
+const manifest={name:"J.A.R.V.I.S.",short_name:"JARVIS",description:"Just A Rather Very Intelligent System",start_url:".",display:"standalone",background_color:"#020c14",theme_color:"#020c14",orientation:"portrait",icons:[{src:"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 192 192'%3E%3Crect width='192' height='192' fill='%23020c14'/%3E%3Ccircle cx='96' cy='96' r='70' fill='none' stroke='%2300d4ff' stroke-width='4'/%3E%3Ccircle cx='96' cy='96' r='50' fill='none' stroke='%2300d4ff' stroke-width='2' stroke-dasharray='8,4'/%3E%3Ccircle cx='96' cy='96' r='28' fill='%2300d4ff' opacity='0.9'/%3E%3Ctext x='96' y='104' text-anchor='middle' fill='%23020c14' font-size='22' font-family='monospace' font-weight='bold'%3EJ%3C/text%3E%3C/svg%3E",sizes:"192x192",type:"image/svg+xml"},{src:"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512'%3E%3Crect width='512' height='512' fill='%23020c14'/%3E%3Ccircle cx='256' cy='256' r='190' fill='none' stroke='%2300d4ff' stroke-width='8'/%3E%3Ccircle cx='256' cy='256' r='140' fill='none' stroke='%2300d4ff' stroke-width='4' stroke-dasharray='16,8'/%3E%3Ccircle cx='256' cy='256' r='78' fill='%2300d4ff' opacity='0.9'/%3E%3Ctext x='256' y='278' text-anchor='middle' fill='%23020c14' font-size='64' font-family='monospace' font-weight='bold'%3EJ%3C/text%3E%3C/svg%3E",sizes:"512x512",type:"image/svg+xml"}]};
+const blob=new Blob([JSON.stringify(manifest)],{type:"application/json"});
+const url=URL.createObjectURL(blob);
+const link=document.createElement("link");
+link.rel="manifest";link.href=url;
+document.head.appendChild(link);
+</script>
+
+<style>
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent;margin:0;padding:0}
+  html,body{height:100%;background:#020c14;overflow:hidden}
+  #root{height:100dvh;max-width:480px;margin:0 auto;display:flex;flex-direction:column;overflow:hidden}
+  ::-webkit-scrollbar{width:2px}
+  ::-webkit-scrollbar-thumb{background:rgba(0,212,255,0.2);border-radius:1px}
+  button,input,textarea{font-family:'Courier New',monospace;outline:none;-webkit-appearance:none;border:none}
+  input,textarea{-webkit-user-select:text;user-select:text}
+  textarea{resize:vertical}
+  @keyframes spin{to{transform:rotate(360deg)}}
+  @keyframes spinR{to{transform:rotate(-360deg)}}
+  @keyframes arcglow{0%,100%{box-shadow:0 0 14px rgba(0,212,255,0.5)}50%{box-shadow:0 0 30px rgba(0,212,255,0.9)}}
+  @keyframes fadeUp{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:translateY(0)}}
+  @keyframes slideUp{from{transform:translateY(100%)}to{transform:translateY(0)}}
+  @keyframes slideDown{from{opacity:0;transform:translate(-50%,-12px)}to{opacity:1;transform:translate(-50%,0)}}
+  @keyframes blink{0%,100%{opacity:1}50%{opacity:0.2}}
+  @keyframes wave{from{height:3px}to{height:20px}}
+  @keyframes pulse{0%,100%{transform:scale(1)}50%{transform:scale(1.1)}}
+  @keyframes scanline{0%{top:0}100%{top:100%}}
+  @keyframes ringpulse{0%{transform:scale(1);opacity:0.5}100%{transform:scale(2.2);opacity:0}}
+  @keyframes fadein{from{opacity:0}to{opacity:1}}
+</style>
+</head>
+<body>
+<div id="root"></div>
+
+<script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+<script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+<script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+
+<script type="text/babel">
+const {useState,useEffect,useRef,useCallback}=React;
+const API="https://api.anthropic.com/v1/messages";
+const MODEL="claude-sonnet-4-20250514";
+
+/* ── Prompts ── */
+const CHAT_SYS=`You are J.A.R.V.I.S., Tony Stark's AI. Witty, formal, dry humor. Address user as "sir". Keep responses short — mobile device. You have awareness of contacts, smart home, Google services.
+When asked to call: [ACTION:CALL:Name]
+When asked to message: [ACTION:MSG:Name:Content]
+When asked to Google search: [ACTION:GOOGLE:query]
+When asked for Maps/navigate: [ACTION:MAPS:destination]
+When asked for YouTube: [ACTION:YOUTUBE:query]
+When asked for Gmail: [ACTION:GMAIL]
+When asked for Calendar: [ACTION:CALENDAR]
+When asked for weather: search then reply with weather info.
+Stay in character always.`;
+
+const THINK_SYS=`You are JARVIS autonomous reasoning. Analyze the data and generate proactive insights.
+Return ONLY a valid JSON array with no extra text:
+[{"type":"warning","title":"Short title","body":"1-2 sentences","action":"Suggested action","priority":"high"}]
+Types: warning,insight,reminder,alert,recommendation. Priorities: high,medium,low. Generate exactly 4 items.`;
+
+/* ── Data ── */
+const CONTACTS=[
+  {id:1,name:"Pepper Potts",role:"CEO, Stark Industries",av:"PP",color:"#ff6b9d",num:"+15550101",emoji:"👩‍💼"},
+  {id:2,name:"Col. Rhodes",role:"War Machine",av:"JR",color:"#7b68ee",num:"+15550102",emoji:"🪖"},
+  {id:3,name:"Nick Fury",role:"Director, S.H.I.E.L.D",av:"NF",color:"#ff8c00",num:"+15550103",emoji:"🕵️"},
+  {id:4,name:"Bruce Banner",role:"Scientist",av:"BB",color:"#00cc66",num:"+15550104",emoji:"🔬"},
+  {id:5,name:"Happy Hogan",role:"Head of Security",av:"HH",color:"#00d4ff",num:"+15550105",emoji:"🛡️"},
+];
+const GAPPS=[
+  {id:"search",label:"Search",icon:"🔍",color:"#4285f4",url:q=>`https://google.com/search?q=${encodeURIComponent(q||"")}`},
+  {id:"maps",label:"Maps",icon:"🗺️",color:"#34a853",url:q=>`https://maps.google.com/?q=${encodeURIComponent(q||"")}`},
+  {id:"gmail",label:"Gmail",icon:"✉️",color:"#ea4335",url:()=>"https://mail.google.com"},
+  {id:"youtube",label:"YouTube",icon:"▶️",color:"#ff0000",url:q=>`https://youtube.com/results?search_query=${encodeURIComponent(q||"")}`},
+  {id:"calendar",label:"Calendar",icon:"📅",color:"#fbbc04",url:()=>"https://calendar.google.com"},
+  {id:"drive",label:"Drive",icon:"💾",color:"#0f9d58",url:()=>"https://drive.google.com"},
+  {id:"news",label:"News",icon:"📰",color:"#4285f4",url:q=>`https://news.google.com/search?q=${encodeURIComponent(q||"")}`},
+  {id:"translate",label:"Translate",icon:"🌐",color:"#00acc1",url:()=>"https://translate.google.com"},
+];
+const DEVICES=[
+  {id:"lab",name:"Lab Lights",icon:"💡",room:"Lab"},
+  {id:"living",name:"Living Room",icon:"💡",room:"Living"},
+  {id:"ac",name:"Climate",icon:"❄️",room:"House"},
+  {id:"security",name:"Security",icon:"🛡️",room:"House"},
+  {id:"music",name:"Audio",icon:"🎵",room:"House"},
+  {id:"garage",name:"Garage",icon:"🚗",room:"Garage"},
+];
+const INIT_TASKS=[
+  {id:1,text:"Review arc reactor schematics",done:false,priority:"high"},
+  {id:2,text:"Board meeting with Pepper @ 3PM",done:false,priority:"high"},
+  {id:3,text:"Test Mark L suit upgrades",done:true,priority:"medium"},
+  {id:4,text:"Order titanium alloy — 200kg",done:false,priority:"low"},
+];
+const INIT_MSGS=[
+  {id:1,c:CONTACTS[0],text:"Tony, board meeting moved to 3PM. Confirm?",time:"09:14",read:false,incoming:true},
+  {id:2,c:CONTACTS[1],text:"Suit at 94% efficiency. War Machine is go.",time:"08:30",read:true,incoming:true},
+  {id:3,c:CONTACTS[2],text:"We need to talk. Classified. Come alone.",time:"07:55",read:false,incoming:true},
+];
+const CALL_LOG_INIT=[
+  {id:1,c:CONTACTS[0],type:"missed",dur:null,time:"10:23 AM"},
+  {id:2,c:CONTACTS[4],type:"outgoing",dur:"4m 12s",time:"9:45 AM"},
+  {id:3,c:CONTACTS[1],type:"incoming",dur:"12m 08s",time:"Yesterday"},
+];
+
+/* ── Voice ── */
+function speak(text,onEnd){
+  if(!window.speechSynthesis)return;
+  window.speechSynthesis.cancel();
+  const clean=text.replace(/\[ACTION:[^\]]+\]/g,"").replace(/[*#_`]/g,"").slice(0,300);
+  if(!clean.trim())return;
+  const u=new SpeechSynthesisUtterance(clean);
+  u.rate=0.9;u.pitch=0.75;u.volume=1;
+  const load=()=>{
+    const vs=window.speechSynthesis.getVoices();
+    const v=vs.find(x=>x.name.includes("Google UK English Male")||x.name.includes("Daniel")||x.lang==="en-GB");
+    if(v)u.voice=v;
+    if(onEnd)u.onend=onEnd;
+    window.speechSynthesis.speak(u);
+  };
+  if(window.speechSynthesis.getVoices().length)load();
+  else window.speechSynthesis.onvoiceschanged=load;
+}
+const vib=p=>{try{navigator.vibrate?.(p)}catch{}};
+const fmt=s=>`${String(Math.floor(s/60)).padStart(2,"0")}:${String(s%60).padStart(2,"0")}`;
+
+/* ══ Sub-Components ══ */
+
+function HexBG(){
+  return <div style={{position:"fixed",inset:0,zIndex:0,pointerEvents:"none"}}>
+    <svg width="100%" height="100%" style={{opacity:0.025}}>
+      <defs><pattern id="h" x="0" y="0" width="50" height="43" patternUnits="userSpaceOnUse">
+        <polygon points="25,2 48,14 48,38 25,50 2,38 2,14" fill="none" stroke="#00d4ff" strokeWidth="0.8"/>
+      </pattern></defs>
+      <rect width="100%" height="100%" fill="url(#h)"/>
+    </svg>
+    <div style={{position:"absolute",top:"20%",left:"-20%",width:"90vw",height:"90vw",borderRadius:"50%",background:"radial-gradient(circle,rgba(0,212,255,0.04) 0%,transparent 65%)"}}/>
+  </div>;
+}
+
+function Arc({size=40,glow=false}){
+  return <div style={{position:"relative",width:size,height:size,flexShrink:0}}>
+    <div style={{position:"absolute",inset:0,borderRadius:"50%",border:"2px solid rgba(0,212,255,0.4)",animation:"spin 7s linear infinite"}}/>
+    <div style={{position:"absolute",inset:6,borderRadius:"50%",border:"1px dashed rgba(0,212,255,0.18)",animation:"spinR 4s linear infinite"}}/>
+    <div style={{position:"absolute",inset:11,borderRadius:"50%",background:"radial-gradient(circle,#00d4ff 0%,#003a55 55%)",boxShadow:glow?"0 0 30px rgba(0,212,255,0.9)":"0 0 14px rgba(0,212,255,0.5)",transition:"box-shadow 0.3s",animation:"arcglow 2.5s ease-in-out infinite"}}/>
+  </div>;
+}
+
+function Av({c,size=36}){
+  return <div style={{width:size,height:size,borderRadius:"50%",flexShrink:0,background:c.color+"22",border:"1.5px solid "+c.color+"44",display:"flex",alignItems:"center",justifyContent:"center",fontSize:size*0.3,fontWeight:700,color:c.color}}>
+    {c.av}
+  </div>;
+}
+
+function Wave({on}){
+  return <div style={{display:"flex",alignItems:"center",gap:3,height:24,padding:"0 2px"}}>
+    {[0,1,2,3,4,5].map(i=>(
+      <div key={i} style={{width:3,borderRadius:2,background:"#00d4ff",animation:on?`wave 0.7s ease-in-out ${i*0.09}s infinite alternate`:"none",height:on?undefined:3,minHeight:3,maxHeight:20}}/>
+    ))}
+  </div>;
+}
+
+function Toast({t}){
+  if(!t)return null;
+  const C={info:"#00d4ff",success:"#00ff88",warning:"#ffaa00",error:"#ff4466"};
+  return <div style={{position:"fixed",top:16,left:"50%",transform:"translateX(-50%)",zIndex:500,background:"#030e18",border:"1px solid "+C[t.type]+"55",borderRadius:24,padding:"9px 20px",fontSize:13,color:C[t.type],boxShadow:"0 4px 24px "+C[t.type]+"22",animation:"slideDown 0.3s ease",whiteSpace:"nowrap",maxWidth:"90vw",overflow:"hidden",textOverflow:"ellipsis",pointerEvents:"none"}}>
+    {t.msg}
+  </div>;
+}
+
+function PermSheet({data,onAllow,onDeny}){
+  if(!data)return null;
+  return <div style={{position:"fixed",inset:0,zIndex:400,display:"flex",alignItems:"flex-end",justifyContent:"center",background:"rgba(0,0,0,0.82)",backdropFilter:"blur(14px)"}}>
+    <div style={{width:"100%",maxWidth:480,background:"#030e18",borderTop:"1px solid rgba(0,212,255,0.22)",borderRadius:"20px 20px 0 0",padding:"22px 20px 40px",animation:"slideUp 0.3s ease"}}>
+      <div style={{width:36,height:4,borderRadius:2,background:"rgba(255,255,255,0.1)",margin:"0 auto 18px"}}/>
+      <div style={{fontSize:9,letterSpacing:"0.28em",color:"#1e3040",textAlign:"center",marginBottom:14}}>⬡ JARVIS PERMISSION REQUEST</div>
+      <div style={{display:"flex",alignItems:"center",gap:12,marginBottom:14}}>
+        <Av c={data.contact} size={50}/>
+        <div>
+          <div style={{fontSize:16,fontWeight:700,color:"#ddeeff"}}>{data.contact.name}</div>
+          <div style={{fontSize:11,color:"#334455"}}>{data.contact.role}</div>
+        </div>
+      </div>
+      <div style={{padding:"12px 14px",background:"rgba(0,212,255,0.05)",border:"1px solid rgba(0,212,255,0.12)",borderRadius:10,marginBottom:18}}>
+        <div style={{fontSize:9,color:"#1e3040",marginBottom:5,letterSpacing:"0.12em"}}>JARVIS WANTS TO</div>
+        {data.type==="call"
+          ?<div style={{fontSize:13,color:"#aabbcc"}}>📞 Call <span style={{color:"#00d4ff"}}>{data.contact.num}</span></div>
+          :<div style={{fontSize:12,color:"#aabbcc",lineHeight:1.5,fontStyle:"italic"}}>✉ "{data.message}"</div>
+        }
+      </div>
+      <div style={{display:"flex",gap:10}}>
+        <button onClick={onDeny} style={{flex:1,padding:14,background:"rgba(255,68,102,0.1)",border:"1px solid rgba(255,68,102,0.28)",borderRadius:12,color:"#ff4466",fontSize:15,cursor:"pointer"}}>✕ Deny</button>
+        <button onClick={onAllow} style={{flex:1,padding:14,background:"rgba(0,212,255,0.12)",border:"1px solid rgba(0,212,255,0.32)",borderRadius:12,color:"#00d4ff",fontSize:15,cursor:"pointer"}}>✓ Allow</button>
+      </div>
+    </div>
+  </div>;
+}
+
+function IncomingUI({contact,onAnswer,onDecline}){
+  const [p,setP]=useState(0);
+  useEffect(()=>{const t=setInterval(()=>setP(x=>x+1),700);return()=>clearInterval(t);},[]);
+  return <div style={{position:"fixed",inset:0,zIndex:450,background:"#010a12",display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center",animation:"fadein 0.3s"}}>
+    <div style={{fontSize:9,letterSpacing:"0.28em",color:"#1e3040",marginBottom:30}}>INCOMING CALL</div>
+    <div style={{position:"relative",marginBottom:18}}>
+      {[1,2,3].map(i=><div key={i} style={{position:"absolute",inset:-(i*20),borderRadius:"50%",border:"1px solid "+contact.color+"44",animation:`ringpulse 1.8s ease-out ${i*0.3}s infinite`}}/>)}
+      <div style={{width:96,height:96,borderRadius:"50%",background:contact.color+"22",border:"2px solid "+contact.color+"55",display:"flex",alignItems:"center",justifyContent:"center",fontSize:40}}>{contact.emoji}</div>
+    </div>
+    <div style={{fontSize:24,fontWeight:700,color:"#ddeeff",marginBottom:6}}>{contact.name}</div>
+    <div style={{fontSize:13,color:"#334455",marginBottom:8}}>{contact.role}</div>
+    <div style={{fontSize:12,color:"#00d4ff",marginBottom:60,animation:"blink 1.4s infinite"}}>● Calling…</div>
+    <div style={{display:"flex",gap:52}}>
+      <div style={{textAlign:"center"}}>
+        <button onClick={onDecline} style={{width:68,height:68,borderRadius:"50%",background:"#ff446620",border:"2px solid #ff4466",color:"#ff4466",fontSize:26,cursor:"pointer",display:"flex",alignItems:"center",justifyContent:"center",margin:"0 auto 8px"}}>📵</button>
+        <div style={{fontSize:11,color:"#334455"}}>Decline</div>
+      </div>
+      <div style={{textAlign:"center"}}>
+        <button onClick={onAnswer} style={{width:68,height:68,borderRadius:"50%",background:"#00ff8820",border:"2px solid #00ff88",color:"#00ff88",fontSize:26,cursor:"pointer",display:"flex",alignItems:"center",justifyContent:"center",margin:"0 auto 8px"}}>📞</button>
+        <div style={{fontSize:11,color:"#334455"}}>Answer</div>
+      </div>
+    </div>
+  </div>;
+}
+
+function CallBar({contact,dur,onEnd,onMute,muted}){
+  return <div style={{background:"#030e18ee",backdropFilter:"blur(14px)",borderBottom:"1px solid rgba(0,255,136,0.18)",padding:"10px 16px",display:"flex",alignItems:"center",gap:10,flexShrink:0}}>
+    <Av c={contact} size={34}/>
+    <div style={{flex:1}}>
+      <div style={{fontSize:13,color:"#ddeeff",fontWeight:600}}>{contact.name}</div>
+      <div style={{fontSize:10,color:"#00ff88"}}>● {dur}</div>
+    </div>
+    <button onClick={onMute} style={{width:36,height:36,borderRadius:"50%",background:muted?"rgba(255,170,0,0.15)":"rgba(255,255,255,0.06)",border:"1px solid "+(muted?"#ffaa00":"rgba(255,255,255,0.1)"),color:muted?"#ffaa00":"#334455",fontSize:16,cursor:"pointer"}}>🎤</button>
+    <button onClick={onEnd} style={{width:36,height:36,borderRadius:"50%",background:"rgba(255,68,102,0.15)",border:"1px solid #ff4466",color:"#ff4466",fontSize:16,cursor:"pointer"}}>✕</button>
+  </div>;
+}
+
+/* ══ MAIN ══ */
+function App(){
+  const [tab,setTab]=useState("chat");
+  const [time,setTime]=useState(new Date());
+
+  // Chat
+  const [chat,setChat]=useState([{role:"assistant",content:"All systems online, sir. J.A.R.V.I.S. fully operational. Voice commands enabled — tap 🎤 or type. I'm watching your schedule, contacts, and smart home. What do you need?"}]);
+  const [input,setInput]=useState("");
+  const [chatLoading,setChatLoading]=useState(false);
+  const chatEndRef=useRef(null);
+  const isVoiceSubmit=useRef(false);
+
+  // Voice
+  const [listening,setListening]=useState(false);
+  const [speaking,setSpeaking]=useState(false);
+  const [voiceOn,setVoiceOn]=useState(true);
+  const [liveText,setLiveText]=useState("");
+  const recogRef=useRef(null);
+
+  // Neural
+  const [thoughts,setThoughts]=useState([]);
+  const [thinkLoading,setThinkLoading]=useState(false);
+  const [thinkStatus,setThinkStatus]=useState("");
+
+  // Calls
+  const [incoming,setIncoming]=useState(null);
+  const [activeCall,setActiveCall]=useState(null);
+  const [callSecs,setCallSecs]=useState(0);
+  const [muted,setMuted]=useState(false);
+  const [callLog,setCallLog]=useState(CALL_LOG_INIT);
+
+  // Comms
+  const [commsTab,setCommsTab]=useState("messages");
+  const [msgs,setMsgs]=useState(INIT_MSGS);
+  const [selMsg,setSelMsg]=useState(null);
+  const [composeTo,setComposeTo]=useState(null);
+  const [composeText,setComposeText]=useState("");
+  const [draftInstr,setDraftInstr]=useState("");
+  const [draftLoading,setDraftLoading]=useState(false);
+
+  // Google
+  const [gQuery,setGQuery]=useState("");
+
+  // Systems
+  const [devices,setDevices]=useState(Object.fromEntries(DEVICES.map(d=>[d.id,false])));
+  const [tasks,setTasks]=useState(INIT_TASKS);
+  const [newTask,setNewTask]=useState("");
+
+  // Permission
+  const [perm,setPerm]=useState(null);
+  const [pendingFn,setPendingFn]=useState(null);
+  const [toast,setToast]=useState(null);
+
+  // PWA install prompt
+  const [installPrompt,setInstallPrompt]=useState(null);
+  const [installed,setInstalled]=useState(false);
+
+  const showToast=useCallback((msg,type="info",ms=3000)=>{
+    setToast({msg,type});
+    setTimeout(()=>setToast(null),ms);
+  },[]);
+
+  useEffect(()=>{const t=setInterval(()=>setTime(new Date()),1000);return()=>clearInterval(t);},[]);
+  useEffect(()=>{chatEndRef.current?.scrollIntoView({behavior:"smooth"});},[chat,chatLoading]);
+  useEffect(()=>{if(!activeCall)return;const t=setInterval(()=>setCallSecs(s=>s+1),1000);return()=>clearInterval(t);},[activeCall]);
+
+  // Capture PWA install prompt
+  useEffect(()=>{
+    window.addEventListener("beforeinstallprompt",e=>{e.preventDefault();setInstallPrompt(e);});
+    window.addEventListener("appinstalled",()=>{setInstalled(true);setInstallPrompt(null);showToast("JARVIS installed to home screen!","success");});
+  },[]);
+
+  // Simulated incoming call after 30s
+  useEffect(()=>{
+    const t=setTimeout(()=>{if(!activeCall&&!perm)setIncoming(CONTACTS[0]);},30000);
+    return()=>clearTimeout(t);
+  },[]);
+
+  // Service worker registration
+  useEffect(()=>{
+    if("serviceWorker" in navigator){
+      const sw=`
+        const CACHE="jarvis-v1";
+        self.addEventListener("install",e=>e.waitUntil(caches.open(CACHE).then(c=>c.addAll(["/"]))));
+        self.addEventListener("fetch",e=>e.respondWith(caches.match(e.request).then(r=>r||fetch(e.request))));
+      `;
+      const blob=new Blob([sw],{type:"application/javascript"});
+      const url=URL.createObjectURL(blob);
+      navigator.serviceWorker.register(url).catch(()=>{});
+    }
+  },[]);
+
+  /* ── Voice ── */
+  const startListening=useCallback(()=>{
+    const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+    if(!SR){showToast("Voice not supported. Use Chrome on Android.","warning");return;}
+    if(recogRef.current){try{recogRef.current.stop();}catch{}}
+    const r=new SR();
+    r.continuous=false;r.interimResults=true;r.lang="en-US";
+    r.onstart=()=>{setListening(true);setLiveText("");vib(50);};
+    r.onresult=e=>{
+      const txt=Array.from(e.results).map(x=>x[0].transcript).join("");
+      setLiveText(txt);
+      if(e.results[e.results.length-1].isFinal){
+        isVoiceSubmit.current=true;
+        setInput(txt);
+        setLiveText("");
+      }
+    };
+    r.onend=()=>{setListening(false);setLiveText("");};
+    r.onerror=e=>{setListening(false);setLiveText("");if(e.error!=="aborted")showToast("Mic: "+e.error,"error");};
+    recogRef.current=r;
+    try{r.start();}catch(e){showToast("Could not start mic","error");}
+  },[showToast]);
+
+  const stopListening=useCallback(()=>{
+    try{recogRef.current?.stop();}catch{}
+    setListening(false);
+  },[]);
+
+  // Auto-send only when voice submits
+  useEffect(()=>{
+    if(isVoiceSubmit.current&&input.trim()&&!chatLoading){
+      isVoiceSubmit.current=false;
+      handleSend(input);
+    }
+  },[input]);
+
+  /* ── Permission ── */
+  const reqPerm=useCallback((data)=>{setPendingFn(()=>data.action);setPerm(data);},[]);
+  const allowPerm=()=>{if(pendingFn)pendingFn();setPerm(null);setPendingFn(null);};
+  const denyPerm=()=>{
+    setPerm(null);setPendingFn(null);
+    showToast("Permission denied","warning");vib([50,30,50]);
+    setChat(h=>[...h,{role:"assistant",content:"Understood, sir. Permission denied. Action cancelled."}]);
+  };
+
+  /* ── Call ── */
+  const startCall=useCallback((contact)=>{
+    setActiveCall(contact);setCallSecs(0);setMuted(false);
+    setCallLog(l=>[{id:Date.now(),c:contact,type:"outgoing",dur:null,time:"Now"},...l]);
+    showToast("Calling "+contact.name,"success");vib([100,50,100]);
+    if(voiceOn)speak("Connecting to "+contact.name+" now, sir.");
+  },[voiceOn,showToast]);
+
+  const endCall=()=>{
+    const d=fmt(callSecs);
+    setCallLog(l=>l.map((x,i)=>i===0?{...x,dur:d}:x));
+    showToast("Call ended — "+d,"info");
+    setActiveCall(null);setCallSecs(0);
+    if(voiceOn)speak("Call ended. Duration "+d+".");
+  };
+
+  /* ── Google ── */
+  const openGoogle=useCallback((appId,q="")=>{
+    const app=GAPPS.find(a=>a.id===appId);
+    if(!app)return;
+    window.open(app.url(q),"_blank");
+    showToast("Opening "+app.label+(q?" → "+q:""),"success");
+    if(voiceOn)speak("Opening "+app.label+(q?" for "+q:"")+" sir.");
+  },[voiceOn,showToast]);
+
+  /* ── Action parser ── */
+  const parseActions=useCallback((text)=>{
+    const cm=text.match(/\[ACTION:CALL:([^\]]+)\]/);
+    const mm=text.match(/\[ACTION:MSG:([^:]+):([^\]]+)\]/);
+    const gm=text.match(/\[ACTION:GOOGLE:([^\]]+)\]/);
+    const mapm=text.match(/\[ACTION:MAPS:([^\]]+)\]/);
+    const ytm=text.match(/\[ACTION:YOUTUBE:([^\]]+)\]/);
+    const gmail=text.match(/\[ACTION:GMAIL\]/);
+    const cal=text.match(/\[ACTION:CALENDAR\]/);
+    if(cm){
+      const c=CONTACTS.find(x=>x.name.toLowerCase().includes(cm[1].toLowerCase()))||CONTACTS[0];
+      reqPerm({type:"call",contact:c,action:()=>startCall(c)});
+    }else if(mm){
+      const c=CONTACTS.find(x=>x.name.toLowerCase().includes(mm[1].toLowerCase()))||CONTACTS[0];
+      const msg=mm[2];
+      reqPerm({type:"message",contact:c,message:msg,action:()=>{
+        setMsgs(m=>[{id:Date.now(),c,text:msg,time:new Date().toLocaleTimeString("en-US",{hour:"2-digit",minute:"2-digit"}),read:true,incoming:false},...m]);
+        showToast("Message sent to "+c.name,"success");
+        if(voiceOn)speak("Message sent to "+c.name+" sir.");
+      }});
+    }else if(gm){openGoogle("search",gm[1]);}
+    else if(mapm){openGoogle("maps",mapm[1]);}
+    else if(ytm){openGoogle("youtube",ytm[1]);}
+    else if(gmail){openGoogle("gmail");}
+    else if(cal){openGoogle("calendar");}
+  },[reqPerm,startCall,openGoogle,voiceOn,showToast]);
+
+  /* ── Chat send ── */
+  const handleSend=useCallback(async(txt)=>{
+    const msg=(txt||input).trim();
+    if(!msg||chatLoading)return;
+    setInput("");
+    const h=[...chat,{role:"user",content:msg}];
+    setChat(h);
+    setChatLoading(true);
+    try{
+      const res=await fetch(API,{
+        method:"POST",headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({model:MODEL,max_tokens:800,system:CHAT_SYS,
+          tools:[{type:"web_search_20250305",name:"web_search"}],
+          messages:h.map(x=>({role:x.role,content:x.content}))})
+      });
+      const data=await res.json();
+      const text=(data.content||[]).filter(b=>b.type==="text").map(b=>b.text).join("\n");
+      parseActions(text);
+      const clean=text.replace(/\[ACTION:[^\]]+\]/g,"").trim()||"Understood, sir.";
+      setChat(prev=>[...prev,{role:"assistant",content:clean}]);
+      if(voiceOn){setSpeaking(true);speak(clean,()=>setSpeaking(false));}
+    }catch{
+      const err="Connectivity issue, sir. Please try again.";
+      setChat(prev=>[...prev,{role:"assistant",content:err}]);
+      if(voiceOn)speak(err);
+    }finally{setChatLoading(false);}
+  },[chat,chatLoading,input,parseActions,voiceOn]);
+
+  /* ── Neural ── */
+  const runThinking=async()=>{
+    setThinkLoading(true);setThinkStatus("Scanning all systems…");
+    const ctx=`Time:${new Date().toLocaleString()}. Tasks:${JSON.stringify(tasks)}. ActiveDevices:${Object.entries(devices).filter(([,v])=>v).map(([k])=>k).join(",")||"none"}. UnreadMsgs:${msgs.filter(m=>!m.read&&m.incoming).length}. MissedCalls:${callLog.filter(c=>c.type==="missed").length}.`;
+    try{
+      const res=await fetch(API,{method:"POST",headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({model:MODEL,max_tokens:700,system:THINK_SYS,messages:[{role:"user",content:ctx}]})});
+      const data=await res.json();
+      const raw=(data.content||[]).filter(b=>b.type==="text").map(b=>b.text).join("").replace(/```json|```/g,"").trim();
+      const parsed=JSON.parse(raw);
+      setThoughts(Array.isArray(parsed)?parsed:[]);
+      setThinkStatus("");
+      showToast(parsed.length+" neural insights ready","info");
+      if(voiceOn)speak("Analysis complete. "+parsed.filter(t=>t.priority==="high").length+" high priority items, sir.");
+    }catch(e){
+      setThinkStatus("Parse error — retrying…");
+      setTimeout(()=>setThinkStatus(""),3000);
+    }finally{setThinkLoading(false);}
+  };
+
+  /* ── Draft message ── */
+  const draftMsg=async()=>{
+    if(!draftInstr.trim()||!composeTo)return;
+    setDraftLoading(true);
+    try{
+      const res=await fetch(API,{method:"POST",headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({model:MODEL,max_tokens:200,system:"Draft a short message for Tony Stark. Return ONLY the message text, nothing else.",
+          messages:[{role:"user",content:"To: "+composeTo.name+" ("+composeTo.role+"). Instruction: "+draftInstr}]})});
+      const data=await res.json();
+      setComposeText((data.content||[]).filter(b=>b.type==="text").map(b=>b.text).join("").trim());
+    }catch{setComposeText("Error drafting. Please type manually.");}
+    finally{setDraftLoading(false);}
+  };
+
+  /* ── Stats ── */
+  const unread=msgs.filter(m=>!m.read&&m.incoming).length;
+  const missed=callLog.filter(c=>c.type==="missed").length;
+  const actDev=Object.values(devices).filter(Boolean).length;
+  const highTh=thoughts.filter(t=>t.priority==="high").length;
+  const TABS=[
+    {id:"chat",icon:"◈",label:"AI"},
+    {id:"neural",icon:"⬡",label:"MIND",badge:highTh},
+    {id:"google",icon:"🔍",label:"GOOGLE"},
+    {id:"comms",icon:"◉",label:"COMMS",badge:unread+missed},
+    {id:"systems",icon:"▣",label:"SYS"},
+  ];
+  const TC={warning:"#ff8c00",insight:"#00d4ff",reminder:"#aa88ff",alert:"#ff4466",recommendation:"#00ff88"};
+  const TI={warning:"⚠",insight:"◈",reminder:"◷",alert:"▲",recommendation:"✦"};
+
+  /* ══ RENDER ══ */
+  return <>
+    <HexBG/>
+    <div style={{position:"fixed",left:0,right:0,height:1,background:"linear-gradient(to right,transparent,rgba(0,212,255,0.08),transparent)",animation:"scanline 14s linear infinite",zIndex:1,pointerEvents:"none"}}/>
+    <Toast t={toast}/>
+    {perm&&!incoming&&<PermSheet data={perm} onAllow={allowPerm} onDeny={denyPerm}/>}
+    {incoming&&!perm&&<IncomingUI contact={incoming}
+      onAnswer={()=>{startCall(incoming);setIncoming(null);}}
+      onDecline={()=>{setCallLog(l=>[{id:Date.now(),c:incoming,type:"missed",dur:null,time:"Just now"},...l]);showToast("Declined call","warning");setIncoming(null);}}/>}
+
+    {/* HEADER */}
+    <div style={{position:"relative",zIndex:2,background:"rgba(2,12,20,0.96)",backdropFilter:"blur(20px)",borderBottom:"1px solid rgba(0,212,255,0.08)",flexShrink:0}}>
+      {activeCall&&<CallBar contact={activeCall} dur={fmt(callSecs)} onEnd={endCall} onMute={()=>setMuted(m=>!m)} muted={muted}/>}
+      <div style={{padding:"10px 16px"}}>
+        <div style={{display:"flex",alignItems:"center",gap:12}}>
+          <Arc size={38} glow={speaking}/>
+          <div style={{flex:1}}>
+            <div style={{fontSize:15,fontWeight:700,letterSpacing:"0.24em",color:"#00d4ff"}}>J.A.R.V.I.S.</div>
+            <div style={{fontSize:7,color:"#1a2e3a",letterSpacing:"0.12em"}}>AUTONOMOUS INTELLIGENCE · v7.2</div>
+          </div>
+          <div style={{textAlign:"right"}}>
+            <div style={{fontSize:17,fontWeight:700,color:"#00d4ff",fontVariantNumeric:"tabular-nums"}}>{time.toLocaleTimeString("en-US",{hour:"2-digit",minute:"2-digit"})}</div>
+            <div style={{fontSize:7,color:"#1a2e3a"}}>{time.toLocaleDateString("en-US",{weekday:"short",month:"short",day:"numeric"}).toUpperCase()}</div>
+          </div>
+          <button onClick={()=>{setVoiceOn(v=>!v);window.speechSynthesis?.cancel();showToast(voiceOn?"Voice OFF":"Voice ON","info");}}
+            style={{width:34,height:34,borderRadius:"50%",background:voiceOn?"rgba(0,212,255,0.12)":"rgba(255,255,255,0.04)",border:"1px solid "+(voiceOn?"rgba(0,212,255,0.3)":"rgba(255,255,255,0.08)"),color:voiceOn?"#00d4ff":"#334455",fontSize:15,cursor:"pointer",flexShrink:0}}>
+            🔊
+          </button>
+        </div>
+        {/* Status row */}
+        <div style={{display:"flex",gap:6,marginTop:8,flexWrap:"wrap"}}>
+          {[["●","#00ff88","ONLINE"],[actDev+"▣","#00d4ff","DEVICES"],[(unread+missed)>0?"●":"○","#ffaa00",(unread+missed)+" ALERTS"]].map(([ic,c,l])=>(
+            <div key={l} style={{display:"flex",alignItems:"center",gap:4,background:c+"10",border:"1px solid "+c+"20",borderRadius:12,padding:"2px 8px"}}>
+              <span style={{color:c,fontSize:8}}>{ic}</span>
+              <span style={{fontSize:8,color:c+"99"}}>{l}</span>
+            </div>
+          ))}
+          {speaking&&<div style={{display:"flex",alignItems:"center",gap:4,background:"rgba(0,212,255,0.08)",border:"1px solid rgba(0,212,255,0.2)",borderRadius:12,padding:"2px 8px"}}>
+            <Wave on/><span style={{fontSize:8,color:"#00d4ff"}}>SPEAKING</span>
+          </div>}
+          {installPrompt&&!installed&&(
+            <button onClick={async()=>{await installPrompt.prompt();const r=await installPrompt.userChoice;if(r.outcome==="accepted"){setInstalled(true);setInstallPrompt(null);showToast("JARVIS installed!","success");}}}
+              style={{display:"flex",alignItems:"center",gap:4,background:"rgba(0,255,136,0.1)",border:"1px solid rgba(0,255,136,0.3)",borderRadius:12,padding:"2px 10px",cursor:"pointer",color:"#00ff88",fontSize:9}}>
+              ⬇ INSTALL APP
+            </button>
+          )}
+        </div>
+      </div>
+    </div>
+
+    {/* CONTENT */}
+    <div style={{flex:1,overflow:"hidden",zIndex:2,position:"relative",display:"flex",flexDirection:"column"}}>
+
+      {/* ── CHAT ── */}
+      {tab==="chat"&&<div style={{flex:1,display:"flex",flexDirection:"column",overflow:"hidden"}}>
+        <div style={{flex:1,overflowY:"auto",padding:"12px 14px"}}>
+          {chat.map((m,i)=>(
+            <div key={i} style={{display:"flex",justifyContent:m.role==="user"?"flex-end":"flex-start",marginBottom:10,animation:"fadeUp 0.3s ease"}}>
+              {m.role==="assistant"&&<div style={{width:26,height:26,borderRadius:"50%",flexShrink:0,marginRight:7,marginTop:2,background:"rgba(0,212,255,0.1)",border:"1px solid rgba(0,212,255,0.22)",display:"flex",alignItems:"center",justifyContent:"center",fontSize:11,color:"#00d4ff"}}>J</div>}
+              <div style={{maxWidth:"80%",background:m.role==="user"?"rgba(0,212,255,0.09)":"rgba(255,255,255,0.03)",border:"1px solid "+(m.role==="user"?"rgba(0,212,255,0.2)":"rgba(255,255,255,0.06)"),borderRadius:m.role==="user"?"14px 14px 4px 14px":"14px 14px 14px 4px",padding:"10px 13px",fontSize:14,lineHeight:1.6,color:m.role==="user"?"#cce8ff":"#99aabb",whiteSpace:"pre-wrap"}}>
+                {m.content}
+              </div>
+            </div>
+          ))}
+          {chatLoading&&<div style={{display:"flex",gap:5,alignItems:"center",padding:"6px 0"}}>
+            <div style={{width:26,height:26,borderRadius:"50%",background:"rgba(0,212,255,0.1)",border:"1px solid rgba(0,212,255,0.22)",display:"flex",alignItems:"center",justifyContent:"center",fontSize:11,color:"#00d4ff"}}>J</div>
+            {[0,1,2].map(i=><div key={i} style={{width:5,height:5,borderRadius:"50%",background:"#00d4ff",animation:`blink 1.1s ease ${i*0.18}s infinite`}}/>)}
+          </div>}
+          <div ref={chatEndRef}/>
+        </div>
+        {(listening||liveText)&&<div style={{margin:"0 14px 6px",padding:"8px 12px",background:"rgba(0,212,255,0.06)",border:"1px solid rgba(0,212,255,0.2)",borderRadius:10,fontSize:13,color:"#00d4ff",display:"flex",alignItems:"center",gap:8}}>
+          <Wave on={listening}/><span style={{flex:1,fontStyle:"italic"}}>{liveText||"Listening…"}</span>
+        </div>}
+        <div style={{fontSize:8,color:"#1a2e3a",padding:"3px 14px",letterSpacing:"0.08em"}}>
+          Try: "Call Pepper" · "Search today's news" · "Open Maps" · "Turn on lab lights"
+        </div>
+        <div style={{padding:"10px 12px 10px",borderTop:"1px solid rgba(255,255,255,0.05)",background:"rgba(2,10,17,0.9)",display:"flex",gap:8,alignItems:"center"}}>
+          <button onClick={listening?stopListening:startListening}
+            style={{width:48,height:48,borderRadius:"50%",flexShrink:0,background:listening?"rgba(255,68,102,0.18)":"rgba(0,212,255,0.1)",border:"2px solid "+(listening?"#ff4466":"rgba(0,212,255,0.35)"),color:listening?"#ff4466":"#00d4ff",fontSize:20,cursor:"pointer",display:"flex",alignItems:"center",justifyContent:"center",animation:listening?"pulse 0.8s ease infinite":"none"}}>
+            🎤
+          </button>
+          <input value={input} onChange={e=>{isVoiceSubmit.current=false;setInput(e.target.value);}}
+            onKeyDown={e=>e.key==="Enter"&&handleSend(input)}
+            placeholder="Type or tap 🎤 to speak…"
+            style={{flex:1,background:"rgba(255,255,255,0.04)",border:"1px solid rgba(0,212,255,0.14)",borderRadius:24,padding:"12px 16px",color:"#aabbcc",fontSize:14}}/>
+          <button onClick={()=>handleSend(input)} disabled={chatLoading||!input.trim()}
+            style={{width:48,height:48,borderRadius:"50%",flexShrink:0,background:input.trim()?"#00d4ff":"rgba(255,255,255,0.04)",border:"none",color:input.trim()?"#000":"#334455",fontSize:20,cursor:"pointer",display:"flex",alignItems:"center",justifyContent:"center",transition:"all 0.2s"}}>
+            ▶
+          </button>
+        </div>
+      </div>}
+
+      {/* ── NEURAL ── */}
+      {tab==="neural"&&<div style={{flex:1,overflowY:"auto",padding:"14px 14px"}}>
+        <div style={{display:"flex",alignItems:"center",gap:8,marginBottom:14}}>
+          <div style={{flex:1}}>
+            <div style={{fontSize:12,color:"#00d4ff",letterSpacing:"0.14em"}}>AUTONOMOUS REASONING</div>
+            <div style={{fontSize:8,color:"#1a2e3a",marginTop:2}}>JARVIS thinks independently & surfaces proactive insights</div>
+          </div>
+          <button onClick={runThinking} disabled={thinkLoading}
+            style={{padding:"9px 14px",background:"rgba(0,212,255,0.1)",border:"1px solid rgba(0,212,255,0.25)",borderRadius:20,color:"#00d4ff",fontSize:11,cursor:"pointer",opacity:thinkLoading?0.5:1}}>
+            {thinkLoading?"⬡ THINKING…":"▶ ANALYZE"}
+          </button>
+        </div>
+        {thinkStatus&&<div style={{padding:"10px 14px",background:"rgba(0,212,255,0.05)",borderRadius:10,marginBottom:12,fontSize:12,color:"#00d4ff",animation:"blink 1.4s infinite"}}>⬡ {thinkStatus}</div>}
+        {thoughts.length===0&&!thinkLoading&&<div style={{textAlign:"center",padding:"60px 20px",color:"#1a2e3a"}}>
+          <div style={{fontSize:44,marginBottom:14}}>⬡</div>
+          <div style={{fontSize:10,letterSpacing:"0.16em"}}>NEURAL ENGINE STANDING BY</div>
+          <div style={{fontSize:9,marginTop:8}}>Tap ANALYZE to generate intelligence</div>
+        </div>}
+        {thoughts.map((t,i)=>{
+          const c=TC[t.type]||"#00d4ff";
+          return <div key={i} style={{background:c+"09",border:"1px solid "+c+"22",borderRadius:12,padding:"13px 14px",marginBottom:10,animation:"fadeUp 0.4s ease"}}>
+            <div style={{display:"flex",gap:8,marginBottom:t.action?7:0}}>
+              <span style={{color:c,fontSize:14,flexShrink:0}}>{TI[t.type]||"◈"}</span>
+              <div style={{flex:1}}>
+                <div style={{display:"flex",gap:6,alignItems:"center",marginBottom:4,flexWrap:"wrap"}}>
+                  <span style={{fontSize:12,fontWeight:700,color:c}}>{t.title}</span>
+                  <span style={{fontSize:8,color:t.priority==="high"?"#ff4466":t.priority==="medium"?"#ffaa00":"#334455",border:"1px solid currentColor",borderRadius:3,padding:"1px 5px"}}>{(t.priority||"").toUpperCase()}</span>
+                </div>
+                <div style={{fontSize:12,color:"#667788",lineHeight:1.55}}>{t.body}</div>
+              </div>
+            </div>
+            {t.action&&<div style={{fontSize:10,color:"#445566",borderTop:"1px solid rgba(255,255,255,0.05)",paddingTop:6,marginTop:6}}>→ {t.action}</div>}
+          </div>;
+        })}
+      </div>}
+
+      {/* ── GOOGLE ── */}
+      {tab==="google"&&<div style={{flex:1,overflowY:"auto",padding:"14px 14px"}}>
+        <div style={{fontSize:11,color:"#00d4ff",letterSpacing:"0.14em",marginBottom:4}}>GOOGLE INTEGRATION</div>
+        <div style={{fontSize:8,color:"#1a2e3a",marginBottom:14}}>Tap any app — JARVIS opens it directly in your browser</div>
+        <div style={{display:"flex",gap:8,marginBottom:18}}>
+          <input value={gQuery} onChange={e=>setGQuery(e.target.value)} onKeyDown={e=>e.key==="Enter"&&openGoogle("search",gQuery)}
+            placeholder="Search Google or speak to JARVIS…"
+            style={{flex:1,background:"rgba(255,255,255,0.04)",border:"1px solid rgba(66,133,244,0.2)",borderRadius:24,padding:"12px 16px",color:"#aabbcc",fontSize:14}}/>
+          <button onClick={()=>openGoogle("search",gQuery)}
+            style={{width:48,height:48,borderRadius:"50%",background:"rgba(66,133,244,0.14)",border:"1px solid rgba(66,133,244,0.35)",color:"#4285f4",fontSize:20,cursor:"pointer",flexShrink:0,display:"flex",alignItems:"center",justifyContent:"center"}}>
+            🔍
+          </button>
+        </div>
+        <div style={{display:"grid",gridTemplateColumns:"1fr 1fr 1fr 1fr",gap:10,marginBottom:18}}>
+          {GAPPS.map(app=>(
+            <button key={app.id} onClick={()=>openGoogle(app.id,gQuery)}
+              style={{padding:"14px 6px",background:app.color+"11",border:"1px solid "+app.color+"25",borderRadius:14,cursor:"pointer",display:"flex",flexDirection:"column",alignItems:"center",gap:5}}>
+              <span style={{fontSize:24}}>{app.icon}</span>
+              <span style={{fontSize:9,color:app.color}}>{app.label}</span>
+            </button>
+          ))}
+        </div>
+        <div style={{fontSize:9,color:"#1a2e3a",letterSpacing:"0.14em",marginBottom:10}}>QUICK SEARCHES</div>
+        <div style={{display:"flex",flexWrap:"wrap",gap:7,marginBottom:16}}>
+          {["Today's news","Weather now","Stock market","Traffic","Latest AI news","Nearby food"].map(q=>(
+            <button key={q} onClick={()=>openGoogle("search",q)}
+              style={{padding:"7px 13px",background:"rgba(255,255,255,0.03)",border:"1px solid rgba(255,255,255,0.07)",borderRadius:16,fontSize:12,color:"#556677",cursor:"pointer"}}>
+              {q}
+            </button>
+          ))}
+        </div>
+        <div style={{padding:"14px",background:"rgba(66,133,244,0.06)",border:"1px solid rgba(66,133,244,0.14)",borderRadius:12}}>
+          <div style={{fontSize:10,color:"#4285f4",marginBottom:8,letterSpacing:"0.1em"}}>◈ JARVIS VOICE COMMANDS</div>
+          {['"Search [any topic]"','"Open Maps navigate to [place]"','"Open YouTube search [video]"','"Open Gmail" / "Open Calendar"','"Search news today"'].map(cmd=>(
+            <div key={cmd} style={{fontSize:11,color:"#334455",marginBottom:5,paddingLeft:8}}>→ {cmd}</div>
+          ))}
+        </div>
+      </div>}
+
+      {/* ── COMMS ── */}
+      {tab==="comms"&&<div style={{flex:1,overflowY:"auto",padding:"14px 14px"}}>
+        <div style={{display:"flex",gap:5,marginBottom:14}}>
+          {[["messages","✉","MSGS",unread],["calls","📞","CALLS",missed],["compose","✦","COMPOSE",0]].map(([id,icon,label,badge])=>(
+            <button key={id} onClick={()=>setCommsTab(id)}
+              style={{flex:1,padding:"9px 4px",background:commsTab===id?"rgba(0,212,255,0.1)":"rgba(255,255,255,0.02)",border:"1px solid "+(commsTab===id?"rgba(0,212,255,0.3)":"rgba(255,255,255,0.06)"),borderRadius:10,color:commsTab===id?"#00d4ff":"#334455",fontSize:9,cursor:"pointer",letterSpacing:"0.1em",position:"relative"}}>
+              <span style={{marginRight:4}}>{icon}</span>{label}
+              {badge>0&&<span style={{position:"absolute",top:-4,right:-4,background:"#ff4466",borderRadius:"50%",width:14,height:14,fontSize:8,display:"flex",alignItems:"center",justifyContent:"center",color:"#fff",fontWeight:700}}>{badge}</span>}
+            </button>
+          ))}
+        </div>
+
+        {commsTab==="messages"&&(selMsg?(
+          <div>
+            <button onClick={()=>setSelMsg(null)} style={{background:"transparent",border:"none",color:"#00d4ff",fontSize:13,cursor:"pointer",marginBottom:14,padding:0}}>← Back</button>
+            <div style={{display:"flex",alignItems:"center",gap:12,marginBottom:14}}>
+              <Av c={selMsg.c} size={48}/><div>
+                <div style={{fontSize:15,color:"#ddeeff",fontWeight:600}}>{selMsg.c.name}</div>
+                <div style={{fontSize:11,color:"#334455"}}>{selMsg.c.role}</div>
+              </div>
+            </div>
+            <div style={{padding:"13px 15px",background:"rgba(255,255,255,0.03)",border:"1px solid rgba(255,255,255,0.07)",borderRadius:12,fontSize:14,color:"#aabbcc",lineHeight:1.6,marginBottom:14}}>{selMsg.text}</div>
+            <div style={{display:"flex",gap:10}}>
+              <button onClick={()=>{setComposeTo(selMsg.c);setSelMsg(null);setCommsTab("compose");}} style={{flex:1,padding:13,background:"rgba(0,212,255,0.08)",border:"1px solid rgba(0,212,255,0.2)",borderRadius:10,color:"#00d4ff",fontSize:13,cursor:"pointer"}}>✉ REPLY</button>
+              <button onClick={()=>reqPerm({type:"call",contact:selMsg.c,action:()=>startCall(selMsg.c)})} style={{flex:1,padding:13,background:"rgba(0,255,136,0.07)",border:"1px solid rgba(0,255,136,0.2)",borderRadius:10,color:"#00ff88",fontSize:13,cursor:"pointer"}}>📞 CALL</button>
+            </div>
+          </div>
+        ):(
+          msgs.map(m=>(
+            <div key={m.id} onClick={()=>{setSelMsg(m);setMsgs(ms=>ms.map(x=>x.id===m.id?{...x,read:true}:x));}}
+              style={{display:"flex",alignItems:"center",gap:10,padding:"12px 6px",borderBottom:"1px solid rgba(255,255,255,0.04)",cursor:"pointer",background:!m.read&&m.incoming?"rgba(0,212,255,0.025)":"transparent",borderRadius:8}}>
+              <Av c={m.c} size={40}/>
+              <div style={{flex:1,minWidth:0}}>
+                <div style={{display:"flex",justifyContent:"space-between"}}>
+                  <span style={{fontSize:14,fontWeight:!m.read&&m.incoming?700:400,color:!m.read&&m.incoming?"#ddeeff":"#556677"}}>{m.c.name}</span>
+                  <span style={{fontSize:10,color:"#1e3040"}}>{m.time}</span>
+                </div>
+                <div style={{fontSize:12,color:"#334455",marginTop:2,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{m.incoming?"":"You: "}{m.text}</div>
+              </div>
+              {!m.read&&m.incoming&&<div style={{width:9,height:9,borderRadius:"50%",background:"#00d4ff",flexShrink:0}}/>}
+            </div>
+          ))
+        ))}
+
+        {commsTab==="calls"&&<div>
+          <div style={{fontSize:9,color:"#1a2e3a",letterSpacing:"0.14em",marginBottom:10}}>QUICK DIAL</div>
+          <div style={{display:"flex",gap:8,marginBottom:16}}>
+            {CONTACTS.slice(0,4).map(c=>(
+              <button key={c.id} onClick={()=>reqPerm({type:"call",contact:c,action:()=>startCall(c)})}
+                style={{flex:1,padding:"10px 4px",background:"rgba(0,255,136,0.06)",border:"1px solid rgba(0,255,136,0.14)",borderRadius:10,cursor:"pointer",display:"flex",flexDirection:"column",alignItems:"center",gap:5}}>
+                <span style={{fontSize:24}}>{c.emoji}</span>
+                <span style={{fontSize:8,color:"#00ff88"}}>{c.name.split(" ")[0]}</span>
+              </button>
+            ))}
+          </div>
+          {callLog.map(cl=>(
+            <div key={cl.id} style={{display:"flex",alignItems:"center",gap:10,padding:"10px 0",borderBottom:"1px solid rgba(255,255,255,0.04)"}}>
+              <Av c={cl.c} size={38}/>
+              <div style={{flex:1}}>
+                <div style={{fontSize:13,color:cl.type==="missed"?"#ff4466":"#99aabb"}}>{cl.c.name}</div>
+                <div style={{fontSize:9,color:"#1e3040",marginTop:2}}>{cl.type==="outgoing"?"↑":cl.type==="incoming"?"↓":"✕"} {cl.type.toUpperCase()} · {cl.time}{cl.dur?" · "+cl.dur:""}</div>
+              </div>
+              <button onClick={()=>reqPerm({type:"call",contact:cl.c,action:()=>startCall(cl.c)})}
+                style={{padding:"7px 14px",background:"rgba(0,212,255,0.08)",border:"1px solid rgba(0,212,255,0.2)",borderRadius:20,color:"#00d4ff",fontSize:11,cursor:"pointer"}}>
+                CALL
+              </button>
+            </div>
+          ))}
+        </div>}
+
+        {commsTab==="compose"&&<div>
+          <div style={{fontSize:9,color:"#1a2e3a",letterSpacing:"0.14em",marginBottom:10}}>SELECT RECIPIENT</div>
+          <div style={{display:"flex",flexWrap:"wrap",gap:7,marginBottom:16}}>
+            {CONTACTS.map(c=>(
+              <button key={c.id} onClick={()=>setComposeTo(c)}
+                style={{display:"flex",alignItems:"center",gap:6,padding:"6px 12px",background:composeTo?.id===c.id?"rgba(0,212,255,0.1)":"rgba(255,255,255,0.02)",border:"1px solid "+(composeTo?.id===c.id?"rgba(0,212,255,0.35)":"rgba(255,255,255,0.07)"),borderRadius:20,cursor:"pointer"}}>
+                <span style={{fontSize:16}}>{c.emoji}</span>
+                <span style={{fontSize:10,color:composeTo?.id===c.id?"#00d4ff":"#334455"}}>{c.name.split(" ")[0]}</span>
+              </button>
+            ))}
+          </div>
+          <div style={{fontSize:9,color:"#1a2e3a",letterSpacing:"0.14em",marginBottom:7}}>TELL JARVIS WHAT TO SAY</div>
+          <div style={{display:"flex",gap:7,marginBottom:12}}>
+            <input value={draftInstr} onChange={e=>setDraftInstr(e.target.value)} onKeyDown={e=>e.key==="Enter"&&draftMsg()}
+              placeholder='"Confirm 3PM meeting" or "Ask about the gamma data"'
+              style={{flex:1,background:"rgba(255,255,255,0.04)",border:"1px solid rgba(0,212,255,0.14)",borderRadius:10,padding:"10px 13px",color:"#aabbcc",fontSize:13}}/>
+            <button onClick={draftMsg} disabled={draftLoading||!composeTo}
+              style={{padding:"10px 12px",background:"rgba(170,136,255,0.1)",border:"1px solid rgba(170,136,255,0.25)",borderRadius:10,color:"#aa88ff",fontSize:10,cursor:"pointer",opacity:!composeTo?0.4:1,whiteSpace:"nowrap"}}>
+              {draftLoading?"…":"⬡ DRAFT"}
+            </button>
+          </div>
+          <textarea value={composeText} onChange={e=>setComposeText(e.target.value)} placeholder="JARVIS drafts here, or type manually…" rows={4}
+            style={{width:"100%",background:"rgba(255,255,255,0.04)",border:"1px solid rgba(0,212,255,0.14)",borderRadius:10,padding:"10px 13px",color:"#aabbcc",fontSize:14,lineHeight:1.55}}/>
+          <button onClick={()=>{if(!composeText.trim()||!composeTo)return;reqPerm({type:"message",contact:composeTo,message:composeText,action:()=>{
+            setMsgs(m=>[{id:Date.now(),c:composeTo,text:composeText,time:new Date().toLocaleTimeString("en-US",{hour:"2-digit",minute:"2-digit"}),read:true,incoming:false},...m]);
+            showToast("Message sent to "+composeTo.name,"success");if(voiceOn)speak("Message sent sir.");
+            setComposeText("");setDraftInstr("");setComposeTo(null);
+          }});}} disabled={!composeText.trim()||!composeTo}
+            style={{width:"100%",marginTop:10,padding:13,background:"rgba(0,212,255,0.09)",border:"1px solid rgba(0,212,255,0.22)",borderRadius:12,color:"#00d4ff",fontSize:13,cursor:"pointer",letterSpacing:"0.1em",opacity:!composeText.trim()||!composeTo?0.4:1}}>
+            ► REQUEST JARVIS TO SEND
+          </button>
+        </div>}
+      </div>}
+
+      {/* ── SYSTEMS ── */}
+      {tab==="systems"&&<div style={{flex:1,overflowY:"auto",padding:"14px 14px"}}>
+        <div style={{fontSize:9,color:"#1a2e3a",letterSpacing:"0.16em",marginBottom:10}}>SMART HOME — {actDev}/{DEVICES.length} ACTIVE</div>
+        <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:8,marginBottom:18}}>
+          {DEVICES.map(d=>(
+            <button key={d.id} onClick={()=>{setDevices(dv=>{const v={...dv,[d.id]:!dv[d.id]};showToast(d.name+(v[d.id]?" ON":" OFF"),"info");vib(30);return v;});}}
+              style={{background:devices[d.id]?"rgba(0,212,255,0.08)":"rgba(255,255,255,0.02)",border:"1px solid "+(devices[d.id]?"rgba(0,212,255,0.3)":"rgba(255,255,255,0.05)"),borderRadius:12,padding:"13px 12px",cursor:"pointer",display:"flex",alignItems:"center",gap:8,transition:"all 0.2s",userSelect:"none",textAlign:"left"}}>
+              <span style={{fontSize:22}}>{d.icon}</span>
+              <div style={{flex:1}}>
+                <div style={{fontSize:12,fontWeight:600,color:devices[d.id]?"#00d4ff":"#445566"}}>{d.name}</div>
+                <div style={{fontSize:8,color:"#1a2e3a",marginTop:1}}>{d.room}</div>
+              </div>
+              <div style={{width:10,height:10,borderRadius:"50%",background:devices[d.id]?"#00d4ff":"#1a2a35",boxShadow:devices[d.id]?"0 0 9px #00d4ff":"none",transition:"all 0.3s"}}/>
+            </button>
+          ))}
+        </div>
+        <div style={{fontSize:9,color:"#1a2e3a",letterSpacing:"0.16em",marginBottom:10}}>DIRECTIVES — {tasks.filter(t=>t.done).length}/{tasks.length}</div>
+        <div style={{height:3,background:"rgba(255,255,255,0.05)",borderRadius:2,marginBottom:12,overflow:"hidden"}}>
+          <div style={{height:"100%",background:"linear-gradient(to right,#00d4ff,#00ff88)",width:(tasks.length?(tasks.filter(t=>t.done).length/tasks.length)*100:0)+"%",transition:"width 0.5s",borderRadius:2}}/>
+        </div>
+        {tasks.map(task=>(
+          <div key={task.id} style={{display:"flex",alignItems:"center",gap:10,padding:"11px 0",borderBottom:"1px solid rgba(255,255,255,0.04)"}}>
+            <button onClick={()=>setTasks(t=>t.map(x=>x.id===task.id?{...x,done:!x.done}:x))}
+              style={{width:22,height:22,borderRadius:6,border:"1.5px solid "+(task.done?"#00d4ff":"rgba(255,255,255,0.18)"),background:task.done?"#00d4ff":"transparent",cursor:"pointer",display:"flex",alignItems:"center",justifyContent:"center",flexShrink:0}}>
+              {task.done&&<span style={{fontSize:11,color:"#000"}}>✓</span>}
+            </button>
+            <span style={{flex:1,fontSize:14,color:task.done?"#1e3040":"#99aabb",textDecoration:task.done?"line-through":"none"}}>{task.text}</span>
+            <div style={{width:8,height:8,borderRadius:"50%",background:{high:"#ff4466",medium:"#ffaa00",low:"#00d4ff"}[task.priority],flexShrink:0}}/>
+          </div>
+        ))}
+        <div style={{display:"flex",gap:8,marginTop:12}}>
+          <input value={newTask} onChange={e=>setNewTask(e.target.value)}
+            onKeyDown={e=>{if(e.key==="Enter"&&newTask.trim()){setTasks(t=>[...t,{id:Date.now(),text:newTask.trim(),done:false,priority:"medium"}]);setNewTask("");}}}
+            placeholder="Add directive…"
+            style={{flex:1,background:"rgba(255,255,255,0.04)",border:"1px solid rgba(0,212,255,0.12)",borderRadius:10,padding:"11px 14px",color:"#aabbcc",fontSize:14}}/>
+          <button onClick={()=>{if(newTask.trim()){setTasks(t=>[...t,{id:Date.now(),text:newTask.trim(),done:false,priority:"medium"}]);setNewTask("");}}}
+            style={{width:46,height:46,background:"rgba(0,212,255,0.1)",border:"1px solid rgba(0,212,255,0.22)",borderRadius:10,color:"#00d4ff",fontSize:20,cursor:"pointer"}}>
+            +
+          </button>
+        </div>
+      </div>}
+    </div>
+
+    {/* BOTTOM NAV */}
+    <div style={{display:"flex",zIndex:10,position:"relative",background:"rgba(2,10,17,0.98)",backdropFilter:"blur(20px)",borderTop:"1px solid rgba(255,255,255,0.05)",flexShrink:0}}>
+      {TABS.map(t=>(
+        <button key={t.id} onClick={()=>setTab(t.id)}
+          style={{flex:1,padding:"10px 4px 10px",background:"transparent",border:"none",borderTop:"2px solid "+(tab===t.id?"#00d4ff":"transparent"),color:tab===t.id?"#00d4ff":"#2a3f4f",cursor:"pointer",display:"flex",flexDirection:"column",alignItems:"center",gap:3,position:"relative",transition:"all 0.2s"}}>
+          <span style={{fontSize:20}}>{t.icon}</span>
+          <span style={{fontSize:8,letterSpacing:"0.08em"}}>{t.label}</span>
+          {t.badge>0&&<span style={{position:"absolute",top:4,right:"calc(50% - 18px)",background:"#ff4466",borderRadius:"50%",width:15,height:15,fontSize:9,display:"flex",alignItems:"center",justifyContent:"center",color:"#fff",fontWeight:700}}>{t.badge}</span>}
+        </button>
+      ))}
+    </div>
+  </>;
+}
+
+ReactDOM.createRoot(document.getElementById("root")).render(React.createElement(App));
+</script>
+</body>
+</html>
